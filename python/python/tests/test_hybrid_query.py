@@ -852,6 +852,63 @@ def test_hybrid_batch_restores_distances_per_query(mem_db, normalize):
     }
 
 
+@pytest.mark.parametrize("payload", [[7], None])
+def test_hybrid_single_vector_ignores_user_query_index_column(mem_db, payload):
+    from lancedb.rerankers import LinearCombinationReranker
+
+    schema = pa.schema(
+        [
+            pa.field("text", pa.string()),
+            pa.field("vector", pa.list_(pa.float32(), 2)),
+            pa.field(
+                "query_index",
+                pa.list_(pa.int64()) if isinstance(payload, list) else pa.int64(),
+            ),
+        ]
+    )
+    table = mem_db.create_table(
+        "docs_user_query_index",
+        pa.table(
+            {"text": ["apple"], "vector": [[0.0, 0.0]], "query_index": [payload]},
+            schema=schema,
+        ),
+    )
+    table.create_index("text", config=FTS())
+
+    result = (
+        table.search(query_type="hybrid", vector_column_name="vector")
+        .vector([1.0, 0.0])
+        .text("banana")
+        .rerank(LinearCombinationReranker(return_score="all"))
+        .to_arrow()
+    )
+
+    assert result["_distance"].to_pylist() == [1.0]
+    assert result["query_index"].to_pylist() == [payload]
+
+
+@pytest.mark.asyncio
+async def test_async_hybrid_single_vector_ignores_user_query_index_column():
+    from lancedb.rerankers import LinearCombinationReranker
+
+    conn = await lancedb.connect_async("memory://")
+    table = await conn.create_table(
+        "async_docs_user_query_index",
+        [{"text": "apple", "vector": [0.0, 0.0], "query_index": [7]}],
+    )
+    await table.create_index("text", config=FTS())
+
+    result = await (
+        table.vector_search([1.0, 0.0])
+        .nearest_to_text("banana")
+        .rerank(LinearCombinationReranker(return_score="all"))
+        .to_arrow()
+    )
+
+    assert result["_distance"].to_pylist() == [1.0]
+    assert result["query_index"].to_pylist() == [[7]]
+
+
 @pytest.mark.parametrize("normalize", ["score", "rank"])
 def test_hybrid_single_fts_match_keeps_fts_weight(tmp_path, normalize):
     from lancedb.rerankers import LinearCombinationReranker

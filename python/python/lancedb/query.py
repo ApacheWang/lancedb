@@ -5186,6 +5186,10 @@ class LanceHybridQueryBuilder(LanceQueryBuilder):
                 vector_results, fts_results
             )
 
+        batched_vector_query = (
+            isinstance(vec_obj := vector_query._execution_query_object().vector, list)
+            and len(vec_obj) > 1
+        )
         results = self._combine_hybrid_results(
             fts_results=fts_results,
             vector_results=vector_results,
@@ -5195,6 +5199,7 @@ class LanceHybridQueryBuilder(LanceQueryBuilder):
             limit=self._limit or DEFAULT_HYBRID_LIMIT,
             with_row_ids=True,
             offset=self._offset,
+            batched_vector_query=batched_vector_query,
         )
         return _merge_query_snapshot(results, fts_results, vector_results)
 
@@ -5258,6 +5263,7 @@ class LanceHybridQueryBuilder(LanceQueryBuilder):
         limit: int,
         with_row_ids: bool,
         offset: Optional[int] = None,
+        batched_vector_query: Optional[bool] = None,
     ) -> pa.Table:
         # If both result sets are empty (e.g. after hard filtering),
         # return early to avoid errors in reranking or score restoration.
@@ -5296,7 +5302,11 @@ class LanceHybridQueryBuilder(LanceQueryBuilder):
             distance_i = vector_results.column_names.index("_distance")
             original_distances = vector_results.column(distance_i)
             original_distance_row_ids = vector_results.column("_rowid")
-            if "query_index" in vector_results.column_names:
+            if (
+                batched_vector_query is not False
+                and "query_index" in vector_results.column_names
+                and "query_index" not in fts_results.column_names
+            ):
                 original_distance_query_indices = vector_results.column("query_index")
             if norm == "rank":
                 vector_results = LanceHybridQueryBuilder._rank(
@@ -8666,6 +8676,7 @@ class AsyncHybridQuery(AsyncStandardQuery, AsyncVectorQueryBase):
                 vector_results, fts_results
             )
 
+        batched_vector_query = len(vec_query._inner.to_query_request().query_vector) > 1
         result = LanceHybridQueryBuilder._combine_hybrid_results(
             fts_results=fts_results,
             vector_results=vector_results,
@@ -8675,6 +8686,7 @@ class AsyncHybridQuery(AsyncStandardQuery, AsyncVectorQueryBase):
             limit=limit,
             with_row_ids=True,
             offset=offset,
+            batched_vector_query=batched_vector_query,
         )
         if self._pk_fusion is not None:  # WAL-PK-FUSION: delete this branch.
             result = self._pk_fusion.strip(result)
