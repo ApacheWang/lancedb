@@ -822,6 +822,37 @@ def test_normalize_scores():
 
 
 @pytest.mark.parametrize("normalize", ["score", "rank"])
+def test_hybrid_batch_restores_distances_per_query(mem_db, normalize):
+    from lancedb.rerankers import LinearCombinationReranker
+
+    table = mem_db.create_table(
+        "docs",
+        [
+            {"text": "apple", "vector": [0.0, 0.0]},
+            {"text": "pear", "vector": [3.0, 0.0]},
+        ],
+    )
+    table.create_index("text", config=FTS())
+
+    # With no text matches the reranker keeps both hits for each document.
+    hits = (
+        table.search(query_type="hybrid")
+        .vector([[3.0, 4.0], [0.0, 0.0]])
+        .text("banana")
+        .rerank(LinearCombinationReranker(return_score="all"), normalize=normalize)
+        .limit(4)
+        .to_list()
+    )
+
+    assert {(h["query_index"], h["text"]): h["_distance"] for h in hits} == {
+        (0, "apple"): 25.0,
+        (0, "pear"): 16.0,
+        (1, "apple"): 0.0,
+        (1, "pear"): 9.0,
+    }
+
+
+@pytest.mark.parametrize("normalize", ["score", "rank"])
 def test_hybrid_single_fts_match_keeps_fts_weight(tmp_path, normalize):
     from lancedb.rerankers import LinearCombinationReranker
 
